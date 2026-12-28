@@ -20,3 +20,7 @@ npm start
 npm run dist
 ```
 Outputs `GrindLog-Setup-<version>.exe` and `GrindLog-Portable-<version>.exe` in `dist/`.
+
+## License
+
+[MIT](LICENSE)
