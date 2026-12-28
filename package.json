@@ -17,8 +17,8 @@
   ],
   "license": "MIT",
   "devDependencies": {
-    "electron": "^35.1.5",
-    "electron-builder": "^26.0.12"
+    "electron": "^42.11.18",
+    "electron-builder": "^26.18.0"
   },
   "build": {
     "appId": "com.grindlog.desktop",
