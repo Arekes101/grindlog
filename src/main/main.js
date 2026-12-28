@@ -1,6 +1,7 @@
 const { app, BrowserWindow, ipcMain, Menu, net, shell } = require('electron');
-const fsp = require('fs/promises');
 const path = require('path');
+const { JsonStore } = require('./store');
+const { compareVersions } = require('./version');
 
 let mainWindow = null;
 
@@ -8,24 +9,8 @@ function getDataPath(filename) {
   return path.join(app.getPath('userData'), filename);
 }
 
-async function readJsonFile(filename, fallback) {
-  const filePath = getDataPath(filename);
-  try {
-    const raw = await fsp.readFile(filePath, 'utf8');
-    return JSON.parse(raw);
-  } catch {
-    return fallback;
-  }
-}
-
-async function writeJsonFile(filename, data) {
-  const filePath = getDataPath(filename);
-  const tmpPath = filePath + '.tmp';
-  await fsp.mkdir(path.dirname(filePath), { recursive: true });
-  await fsp.writeFile(tmpPath, JSON.stringify(data), 'utf8');
-  await fsp.rename(tmpPath, filePath);
-  return true;
-}
+const tracks = new JsonStore(() => getDataPath('tracker-data.json'), (data) => Array.isArray(data?.tracks));
+const settingsStore = new JsonStore(() => getDataPath('settings.json'), (data) => !!data && typeof data === 'object');
 
 function isSafeExternalUrl(url) {
   try {
@@ -34,19 +19,6 @@ function isSafeExternalUrl(url) {
   } catch {
     return false;
   }
-}
-
-function compareSemver(a, b) {
-  const pa = String(a || '').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
-  const pb = String(b || '').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
-  const len = Math.max(pa.length, pb.length, 3);
-  for (let i = 0; i < len; i++) {
-    const da = pa[i] || 0;
-    const db = pb[i] || 0;
-    if (da > db) return 1;
-    if (da < db) return -1;
-  }
-  return 0;
 }
 
 function createWindow() {
@@ -68,7 +40,7 @@ function createWindow() {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false
+      sandbox: true
     }
   });
 
@@ -126,37 +98,17 @@ function createWindow() {
   });
 }
 
-ipcMain.handle('store:load', async () => {
-  return readJsonFile('tracker-data.json', { tracks: [] });
-});
-
-ipcMain.handle('store:save', async (_event, data) => {
-  try {
-    await writeJsonFile('tracker-data.json', data);
-    return true;
-  } catch {
-    return false;
-  }
-});
+ipcMain.handle('store:load', () => tracks.load());
+ipcMain.handle('store:save', (_event, data) => tracks.save(data));
 
 const DEFAULT_UPDATE_SOURCE = 'Arekes101/grindlog';
 
 ipcMain.handle('settings:load', async () => {
-  const s = await readJsonFile('settings.json', { updateSource: DEFAULT_UPDATE_SOURCE });
-  return {
-    ...s,
-    updateSource: s.updateSource || DEFAULT_UPDATE_SOURCE
-  };
+  const { data } = await settingsStore.load();
+  return { ...data, updateSource: data?.updateSource || DEFAULT_UPDATE_SOURCE };
 });
 
-ipcMain.handle('settings:save', async (_event, settings) => {
-  try {
-    await writeJsonFile('settings.json', settings);
-    return true;
-  } catch {
-    return false;
-  }
-});
+ipcMain.handle('settings:save', (_event, settings) => settingsStore.save(settings));
 
 ipcMain.handle('app:get-info', () => {
   return {
@@ -226,7 +178,7 @@ ipcMain.handle('app:check-update', async (_event, sourceInput) => {
       return { ok: false, error: 'Could not read version number from update source.' };
     }
 
-    const hasUpdate = compareSemver(latestVersion, currentVersion) > 0;
+    const hasUpdate = compareVersions(latestVersion, currentVersion) > 0;
     return {
       ok: true,
       currentVersion,
@@ -269,4 +221,15 @@ app.whenReady().then(() => {
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
+});
+
+// Finish writing before the app closes.
+let flushed = false;
+app.on('before-quit', (event) => {
+  if (flushed) return;
+  event.preventDefault();
+  Promise.all([tracks.idle(), settingsStore.idle()]).then(() => {
+    flushed = true;
+    app.quit();
+  });
 });
