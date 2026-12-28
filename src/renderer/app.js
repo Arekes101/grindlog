@@ -1,15 +1,15 @@
 (() => {
+  const { COLORS, uid, clean, parseTrackInput, materializeTracks, serializeTrackForShare, parseLinks, slugify, cnt, pc } =
+    window.GrindLogTracks;
   const KEY = 'grindlog:v1';
   const LEGACY_KEY = 'study-tracker:v2';
-  const COLORS = ['#7aa2f7', '#6fd3b0', '#e6b46a', '#c79bea', '#ef8fa0', '#6cc8e0'];
   const TAGS = ['', 'Easy', 'Medium', 'Hard', 'Core', 'Advanced'];
-  const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-3);
-
   const app = document.getElementById('app');
   const toastEl = document.getElementById('toast');
   const fsB = document.getElementById('fs');
 
   let ok = true;
+  let notice = '';
   let state = { tracks: [] };
   let ui = { id: null, edit: false, filter: 'all', q: '' };
 
@@ -62,228 +62,55 @@
     return d;
   }
 
-  /* Data normalization & persistence */
-  function normalizeLinks(rawLinks, singleUrl) {
-    const out = [];
-    const list = Array.isArray(rawLinks) ? rawLinks : [];
-    for (const l of list) {
-      if (!l) continue;
-      if (typeof l === 'string' && /^https?:\/\//i.test(l.trim())) {
-        try {
-          const u = new URL(l.trim());
-          out.push({ t: u.hostname.replace(/^www\./, ''), u: u.href });
-        } catch {}
-      } else if (typeof l === 'object' && typeof l.u === 'string' && /^https?:\/\//i.test(l.u)) {
-        out.push({ t: String(l.t || l.u).slice(0, 80), u: String(l.u).slice(0, 500) });
-      } else if (typeof l === 'object' && typeof l.url === 'string' && /^https?:\/\//i.test(l.url)) {
-        out.push({ t: String(l.title || l.t || l.url).slice(0, 80), u: String(l.url).slice(0, 500) });
-      }
-    }
-    if (typeof singleUrl === 'string' && /^https?:\/\//i.test(singleUrl.trim())) {
-      try {
-        const u = new URL(singleUrl.trim());
-        if (!out.some((x) => x.u === u.href)) {
-          out.push({ t: u.hostname.replace(/^www\./, ''), u: u.href });
-        }
-      } catch {}
-    }
-    return out.slice(0, 20);
-  }
-
-  function cleanItem(x) {
-    if (typeof x === 'string') {
-      const text = x.slice(0, 300).trim();
-      return text ? { id: uid(), text, tag: '', num: '', done: false, links: [] } : null;
-    }
-    if (!x || typeof x !== 'object') return null;
-    const str = (v, m = 300) => String(v == null ? '' : v).slice(0, m);
-    const id = (v) => (typeof v === 'string' && /^[\w-]{1,40}$/.test(v) ? v : uid());
-    const text = str(x.text ?? x.title ?? x.name ?? '').trim();
-    if (!text) return null;
-    return {
-      id: id(x.id),
-      text,
-      tag: str(x.tag ?? x.difficulty ?? x.category ?? '', 20),
-      num: str(x.num ?? x.number ?? '', 10),
-      done: !!x.done,
-      links: normalizeLinks(x.links, x.url || x.link)
-    };
-  }
-
-  function cleanSection(c) {
-    if (!c || typeof c !== 'object') return null;
-    const str = (v, m = 300) => String(v == null ? '' : v).slice(0, m);
-    const id = (v) => (typeof v === 'string' && /^[\w-]{1,40}$/.test(v) ? v : uid());
-    const arr = (v) => (Array.isArray(v) ? v : []);
-    return {
-      id: id(c.id),
-      title: str(c.title ?? c.name ?? 'Untitled', 140) || 'Untitled',
-      collapsed: !!c.collapsed,
-      items: arr(c.items ?? c.topics ?? c.problems).map(cleanItem).filter(Boolean)
-    };
-  }
-
-  function cleanTrack(t, idx = 0) {
-    if (!t || typeof t !== 'object') return null;
-    const str = (v, m = 300) => String(v == null ? '' : v).slice(0, m);
-    const id = (v) => (typeof v === 'string' && /^[\w-]{1,40}$/.test(v) ? v : uid());
-    const arr = (v) => (Array.isArray(v) ? v : []);
-    return {
-      id: id(t.id),
-      name: str(t.name ?? t.title ?? 'Untitled', 80) || 'Untitled',
-      sub: str(t.sub ?? t.description ?? '', 140),
-      color: /^#[0-9a-f]{6}$/i.test(t.color) ? t.color : COLORS[idx % COLORS.length],
-      showNum: typeof t.showNum === 'boolean' ? t.showNum : undefined,
-      sections: arr(t.sections ?? t.categories).map(cleanSection).filter(Boolean)
-    };
-  }
-
-  function clean(s) {
-    if (!s || !Array.isArray(s.tracks)) return null;
-    return {
-      tracks: s.tracks.map((t, i) => cleanTrack(t, i)).filter(Boolean)
-    };
-  }
-
-  function parseTrackInput(raw, fallbackName = 'Imported Track') {
-    const baseName = fallbackName.replace(/\.json$/i, '').trim() || 'Imported Track';
-    if (!raw || typeof raw !== 'object') return null;
-
-    if (Array.isArray(raw.tracks)) {
-      const cleaned = clean(raw);
-      return cleaned && cleaned.tracks.length ? { kind: 'backup', tracks: cleaned.tracks } : null;
-    }
-
-    if (Array.isArray(raw)) {
-      if (!raw.length) return null;
-      if (raw[0] && typeof raw[0] === 'object' && Array.isArray(raw[0].sections || raw[0].categories)) {
-        const tracks = raw.map((t, i) => cleanTrack(t, i)).filter(Boolean);
-        return tracks.length ? { kind: 'tracks', tracks } : null;
-      }
-      if (raw[0] && typeof raw[0] === 'object' && Array.isArray(raw[0].items || raw[0].topics || raw[0].problems)) {
-        const trackObj = cleanTrack({ name: baseName, sections: raw }, state.tracks.length);
-        return trackObj ? { kind: 'track', tracks: [trackObj] } : null;
-      }
-      const items = raw.map(cleanItem).filter(Boolean);
-      if (items.length) {
-        return {
-          kind: 'track',
-          tracks: [cleanTrack({ name: baseName, sections: [{ title: 'Topics', items }] }, state.tracks.length)]
-        };
-      }
+  function loadMirror() {
+    try {
+      const raw = localStorage.getItem(KEY) || localStorage.getItem(LEGACY_KEY);
+      return raw ? clean(JSON.parse(raw)) : null;
+    } catch {
       return null;
     }
-
-    if (Array.isArray(raw.sections) || Array.isArray(raw.categories)) {
-      const t = cleanTrack({ ...raw, name: raw.name || raw.title || baseName }, state.tracks.length);
-      return t ? { kind: 'track', tracks: [t] } : null;
-    }
-
-    if (Array.isArray(raw.items) || Array.isArray(raw.topics) || Array.isArray(raw.problems)) {
-      const sec = cleanSection(raw);
-      if (!sec) return null;
-      return {
-        kind: 'track',
-        tracks: [cleanTrack({ name: baseName, sections: [sec] }, state.tracks.length)]
-      };
-    }
-
-    return null;
-  }
-
-  function materializeTracks(tracks, { resetProgress = false, startIdx = 0 } = {}) {
-    return tracks.map((t, i) => ({
-      ...t,
-      id: uid(),
-      color: t.color || COLORS[(startIdx + i) % COLORS.length],
-      sections: t.sections.map((s, si) => ({
-        ...s,
-        id: uid(),
-        collapsed: resetProgress ? si > 0 : !!s.collapsed,
-        items: s.items.map((it) => ({
-          ...it,
-          id: uid(),
-          done: resetProgress ? false : !!it.done
-        }))
-      }))
-    }));
-  }
-
-  /* Clean shareable JSON — NO progress (no done state, no collapsed state, no personal IDs) */
-  function serializeTrackForShare(t) {
-    const out = {
-      name: t.name,
-      sub: t.sub || '',
-      color: t.color
-    };
-    if (typeof t.showNum === 'boolean') out.showNum = t.showNum;
-    out.sections = t.sections.map((s) => ({
-      title: s.title,
-      items: s.items.map((i) => ({
-        text: i.text,
-        tag: i.tag || '',
-        num: i.num || '',
-        links: (i.links || []).map((l) => ({ t: l.t, u: l.u }))
-      }))
-    }));
-    return out;
   }
 
   async function load() {
-    if (window.desktopAPI) {
-      try {
-        const r = await window.desktopAPI.loadData();
-        const s = clean(r);
-        if (s) {
-          ok = true;
-          return s;
-        }
-      } catch {
-        ok = false;
-      }
-    }
-    try {
-      const r = localStorage.getItem(KEY) || localStorage.getItem(LEGACY_KEY);
-      if (r) {
-        const s = clean(JSON.parse(r));
-        if (s) return s;
-      }
-    } catch {
+    const empty = { tracks: [] };
+    if (!window.desktopAPI) return loadMirror() || empty;
+
+    const res = await window.desktopAPI.loadData().catch(() => ({ status: 'unavailable' }));
+    const saved = clean(res.data);
+    if (saved) return saved;
+
+    // No file yet, or a damaged one. The page keeps its own copy of the last save.
+    const mirror = loadMirror();
+    if (res.status === 'damaged') {
+      notice = mirror
+        ? `The data file was damaged, so GrindLog restored its last copy. The damaged file was kept: ${res.keptAs}`
+        : `The data file was damaged and could not be read. It was kept: ${res.keptAs}`;
+    } else if (res.status === 'unavailable') {
       ok = false;
     }
-    return { tracks: [] };
+    return mirror || empty;
+  }
+
+  function setSaving(works) {
+    if (ok === works) return;
+    ok = works;
+    toast(works ? 'Saving works again' : 'GrindLog could not save. Export a backup from the home page.');
   }
 
   function save() {
-    if (window.desktopAPI) {
-      window.desktopAPI
-        .saveData(state)
-        .then((res) => {
-          ok = res !== false;
-        })
-        .catch(() => {
-          ok = false;
-        });
-    }
+    let mirrored = true;
     try {
       localStorage.setItem(KEY, JSON.stringify(state));
     } catch {
-      if (!window.desktopAPI) ok = false;
+      mirrored = false;
     }
+    if (!window.desktopAPI) return setSaving(mirrored);
+    window.desktopAPI
+      .saveData(state)
+      .then((res) => setSaving(res === true))
+      .catch(() => setSaving(false));
   }
 
-  const cnt = (t) => {
-    let d = 0;
-    let n = 0;
-    t.sections.forEach((s) =>
-      s.items.forEach((i) => {
-        n++;
-        if (i.done) d++;
-      })
-    );
-    return { d, n };
-  };
-  const pc = (d, n) => (n ? Math.round((d / n) * 100) : 0);
   const tagCls = (t) => 'tag t-' + t.toLowerCase().replace(/[^a-z]/g, '');
 
   function openUrl(url) {
@@ -401,20 +228,12 @@
   }
 
   function downloadJson(obj, filename) {
-    const a = h('a', {
-      href: URL.createObjectURL(new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json' })),
-      download: filename
-    });
+    const url = URL.createObjectURL(new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json' }));
+    const a = h('a', { href: url, download: filename });
     document.body.append(a);
     a.click();
     a.remove();
-  }
-
-  function slugify(name) {
-    return String(name || 'track')
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-|-$/g, '') || 'track';
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
   }
 
   /* Share Track Modal (topics, categories & resource links only — no progress) */
@@ -480,13 +299,13 @@
 
   /* Add Track from JSON (File or Paste) */
   async function handleImportedRaw(parsedRaw, sourceName = 'Imported Track', { isBackupFlow = false } = {}) {
-    const parsed = parseTrackInput(parsedRaw, sourceName);
+    const parsed = parseTrackInput(parsedRaw, sourceName, state.tracks.length);
     if (!parsed || !parsed.tracks.length) {
       toast('That JSON is not a valid track or backup');
       return false;
     }
 
-    if (isBackupFlow && state.tracks.length > 0) {
+    if (isBackupFlow && parsed.kind === 'backup' && state.tracks.length > 0) {
       const okReplace = await ask({
         title: 'Import backup',
         text: 'This replaces all tracks and progress currently saved.',
@@ -770,6 +589,7 @@
     app.replaceChildren(
       ...[
         !ok && h('div', { class: 'note' }, 'GrindLog is not saving data right now. Use Export backup below to keep your progress.'),
+        notice && h('div', { class: 'note' }, notice),
         h('div', { class: 'top' }, h('h1', null, 'Your progress'), h('p', { class: 'mu' }, `${D} of ${N} topics done`), bar),
         state.tracks.length === 0 &&
           h(
@@ -1491,32 +1311,6 @@
     drawList();
   }
 
-  function parseLinks(txt) {
-    return txt
-      .split('\n')
-      .map((l) => l.trim())
-      .filter(Boolean)
-      .map((l) => {
-        let t = '';
-        let u = l;
-        const k = l.lastIndexOf('|');
-        if (k > -1) {
-          t = l.slice(0, k).trim();
-          u = l.slice(k + 1).trim();
-        }
-        if (!/^[a-z][a-z0-9+.-]*:/i.test(u)) u = 'https://' + u;
-        try {
-          const o = new URL(u);
-          if (!/^https?:$/.test(o.protocol)) return null;
-          return { t: t || o.hostname.replace(/^www\./, ''), u: o.href };
-        } catch {
-          return null;
-        }
-      })
-      .filter(Boolean)
-      .slice(0, 20);
-  }
-
   function route() {
     const m = location.hash.match(/^#\/t\/([\w-]+)/);
     const t = m && state.tracks.find((x) => x.id === m[1]);
@@ -1569,6 +1363,7 @@
   async function init() {
     setupFullscreen();
     state = await load();
+    if (notice && state.tracks.length) save(); // Put the restored copy back in the data file.
     addEventListener('hashchange', route);
     route();
   }

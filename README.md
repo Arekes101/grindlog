@@ -1,25 +1,45 @@
 # GrindLog
 
-An offline desktop progress tracker for study tracks, categories, topics, and resource links — with progress-free JSON sharing.
+A desktop app for Windows that tracks what you study. It works offline and keeps your data on your computer.
 
-## Features
-- **Tracks, Categories & Topics**: Create custom tracks, organize topics into categories, track completion percentage, and filter by search or status (`All` / `Pending` / `Done`).
-- **Resource Links & Tags**: Attach clickable resource links (`Title | https://...`), `#` numbers, and tags (`Easy`, `Medium`, `Hard`, `Core`, `Advanced`) to any topic.
-- **Share Tracks Without Progress**: Copy or download any track as a `.json` file containing only its structure, topics, tags, and resource links (personal completion state is excluded).
-- **Add Shared Tracks**: Import shared `.json` files or paste copied track JSON directly without overwriting existing tracks.
-- **Full Backups & In-Place Updates**: Export/import full backups including progress, and check for updates via **Updates** (`Arekes101/grindlog`). Installing a newer setup `.exe` preserves all local data in `%APPDATA%\grindlog\tracker-data.json`.
+![A track with two of five topics done](docs/screenshot.png)
 
-## Development
+## What it does
+
+- Sort topics into tracks and categories, with tags, numbers and links to resources.
+- See how much is done, search, and show only pending or finished topics.
+- Share a track as JSON without your progress, or add one that someone shared with you.
+- Export and restore a backup that includes your progress.
+- Check GitHub for a newer version.
+
+## Install
+
+Download the setup file from the [latest release](https://github.com/Arekes101/grindlog/releases/latest). Installing a newer version keeps your data.
+
+## Your data
+
+Everything is in `%APPDATA%\grindlog\tracker-data.json`. If that file is ever damaged, GrindLog restores its own copy of the last save and keeps the damaged file next to it. Only the update check uses the internet.
+
+## Develop
+
+You need Node.js 22 or later.
+
 ```bash
 npm install
-npm start
+npm start         # run the app
+npm test          # test saving, importing and sharing
+npm run smoke     # start the app, check that the page loads, and close it
+npm run dist      # build the installer and the portable app in dist/
 ```
 
-## Packaging Windows Installer
-```bash
-npm run dist
-```
-Outputs `GrindLog-Setup-<version>.exe` and `GrindLog-Portable-<version>.exe` in `dist/`.
+| Path | Purpose |
+| --- | --- |
+| `src/main/main.js` | The window, updates and messages from the page |
+| `src/main/store.js` | Reads and writes the data files |
+| `src/renderer/app.js` | The page |
+| `src/renderer/tracks.js` | Cleans, imports and shares track data |
+
+**Built with:** Electron, plain JavaScript
 
 ## License
 
